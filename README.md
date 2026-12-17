@@ -1,13 +1,16 @@
 # Purchasing and inventory ERP
 
-This Laravel application connects purchasing, warehouse operations, and accounting.
+The [Next.js workspace](frontend/src/components/resource-workspace.tsx) connects buyers, warehouse staff, and finance teams to a [Laravel API](backend/app/Http/Controllers/Api/).
 
-Suppose a buyer orders 100 units and the warehouse has already received 70. The next receipt can cover at most 30. The receiving flow checks the outstanding quantity before staff post stock.
+## Ten delivered, eight accepted
 
-## Trace a purchase
+A warehouse receives ten units. Two fail inspection. Posting all ten would overstate available stock, so the receipt records both quantities and only eight enter inventory.
 
-1. [Purchasing](backend/tests/Feature/PurchasingFlowTest.php) covers the order workflow.
-2. [Receiving and inventory](backend/tests/Feature/ReceivingInventoryTest.php) shows how quality checks and stock posting affect the balance, including the overdelivery case above.
-3. [Accounting entries](backend/app/Services/AccountingPostingService.php) shows how the application records postings.
+| Step | What to inspect |
+| --- | --- |
+| Order | [Purchasing flow](backend/tests/Feature/PurchasingFlowTest.php) |
+| Receive | [Receiving controller](backend/app/Http/Controllers/Api/ReceivingController.php) |
+| Inspect and post | [Receiving scenarios](backend/tests/Feature/ReceivingInventoryTest.php) check that eight units enter stock and that a receipt for eleven against an order for ten gets HTTP 422. |
+| Review the ledger | [Posting service](backend/app/Services/AccountingPostingService.php) and [accounting periods](backend/tests/Feature/PostingAndPeriodTest.php) |
 
 The [feature suite](backend/tests/Feature/) also covers sales, payables, receivables, and access controls.
