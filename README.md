@@ -14,3 +14,23 @@ A warehouse receives ten units. Two fail inspection. Posting all ten would overs
 | Review the ledger | [Posting service](backend/app/Services/AccountingPostingService.php) and [accounting periods](backend/tests/Feature/PostingAndPeriodTest.php) |
 
 The [feature suite](backend/tests/Feature/) also covers sales, payables, receivables, and access controls.
+
+## Local setup
+
+Start from a fresh clone with PHP 8.5 and Composer. Use an isolated development database.
+
+```sh
+cd backend
+cp .env.example .env
+composer install
+php artisan key:generate
+```
+
+Create an empty MySQL database and set the DB_* values in `.env`.
+
+```sh
+php artisan migrate
+php artisan serve --host=127.0.0.1
+```
+
+In a second terminal, run `cd frontend && pnpm install --frozen-lockfile && pnpm dev` from the repository root. The client defaults to `http://127.0.0.1:8000/api`.
