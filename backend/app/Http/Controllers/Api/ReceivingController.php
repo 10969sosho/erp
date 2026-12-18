@@ -32,7 +32,7 @@ class ReceivingController extends Controller
     {
         $data = $request->validate([
             'purchase_order_id' => ['required', 'uuid'], 'warehouse_id' => ['required', 'uuid'], 'receipt_date' => ['required', 'date'], 'notes' => ['sometimes', 'nullable', 'string'],
-            'lines' => ['required', 'array', 'min:1'], 'lines.*.purchase_order_line_id' => ['required', 'uuid'], 'lines.*.quantity' => ['required', 'numeric', 'gt:0'],
+            'lines' => ['required', 'array', 'min:1'], 'lines.*.purchase_order_line_id' => ['required', 'uuid', 'distinct'], 'lines.*.quantity' => ['required', 'numeric', 'gt:0'],
             'lines.*.lot_number' => ['sometimes', 'nullable', 'string', 'max:100'], 'lines.*.expiry_date' => ['sometimes', 'nullable', 'date'],
         ]);
         $tenantId = $request->user()->tenant_id;
@@ -76,6 +76,8 @@ class ReceivingController extends Controller
             abort_unless(abs(((float) $qcLine['accepted_quantity'] + (float) $qcLine['rejected_quantity']) - (float) $line->quantity) < 0.000001, 422, 'Accepted dan rejected quantity harus sama dengan quantity receipt.');
         }
         DB::transaction(function () use ($data, $request, $receipt): void {
+            $receipt = GoodsReceipt::query()->lockForUpdate()->findOrFail($receipt->id);
+            abort_unless($receipt->status === 'received', 422, 'Receipt tidak berada pada status QC.');
             foreach ($data['lines'] as $qcLine) {
                 $line = $receipt->lines->firstWhere('id', $qcLine['goods_receipt_line_id']);
                 $accepted = $qcLine['accepted_quantity'];
@@ -92,14 +94,22 @@ class ReceivingController extends Controller
 
     public function post(Request $request, string $id): JsonResponse
     {
-        $receipt = GoodsReceipt::query()->where('tenant_id', $request->user()->tenant_id)->with(['lines.purchaseOrderLine', 'purchaseOrder'])->findOrFail($id);
-        abort_unless($receipt->status === 'qc_completed', 422, 'QC harus selesai sebelum posting stock.');
-        $receipt = DB::transaction(function () use ($receipt, $request): GoodsReceipt {
+        $receipt = DB::transaction(function () use ($id, $request): GoodsReceipt {
+            $receipt = GoodsReceipt::query()
+                ->where('tenant_id', $request->user()->tenant_id)
+                ->lockForUpdate()->findOrFail($id);
+            abort_unless($receipt->status === 'qc_completed', 422, 'QC harus selesai sebelum posting stock.');
+
+            $order = $receipt->purchaseOrder()->lockForUpdate()->firstOrFail();
+            abort_unless(in_array($order->status, ['approved', 'partially_received'], true), 422, 'PO belum dapat diterima.');
             foreach ($receipt->lines as $line) {
                 if ((float) $line->accepted_quantity <= 0) {
                     continue;
                 }
-                $poLine = $line->purchaseOrderLine;
+                $poLine = $line->purchaseOrderLine()->lockForUpdate()->firstOrFail();
+                $line->setRelation('purchaseOrderLine', $poLine);
+                $received = round((float) $poLine->received_quantity + (float) $line->accepted_quantity, 6);
+                abort_if($received > (float) $poLine->quantity, 422, 'Quantity receipt melebihi quantity PO.');
                 $item = Item::findOrFail($poLine->item_id);
                 $movement = StockMovement::create([
                     'tenant_id' => $receipt->tenant_id, 'company_id' => $receipt->company_id, 'warehouse_id' => $receipt->warehouse_id, 'item_id' => $poLine->item_id, 'unit_id' => $poLine->unit_id,
@@ -114,11 +124,13 @@ class ReceivingController extends Controller
                 $newQty = $oldQty + (float) $movement->quantity;
                 $newCost = $newQty > 0 ? (($oldQty * (float) $balance->average_cost) + ((float) $movement->quantity * (float) $movement->unit_cost)) / $newQty : 0;
                 $balance->update(['on_hand' => $newQty, 'average_cost' => $newCost]);
-                $poLine->increment('received_quantity', $line->quantity);
+                $poLine->increment('received_quantity', $line->accepted_quantity);
             }
             $receipt->update(['status' => 'posted']);
             $total = $receipt->lines->sum(fn ($line) => (float) $line->accepted_quantity * (float) $line->purchaseOrderLine->unit_price);
-            $this->posting->post($receipt, 'Goods receipt', $receipt->receipt_date->toDateString(), [['account' => 'inventory', 'type' => 'asset', 'debit' => $total, 'credit' => 0], ['account' => 'grni', 'type' => 'liability', 'debit' => 0, 'credit' => $total]]);
+            if ($total > 0) {
+                $this->posting->post($receipt, 'Goods receipt', $receipt->receipt_date->toDateString(), [['account' => 'inventory', 'type' => 'asset', 'debit' => $total, 'credit' => 0], ['account' => 'grni', 'type' => 'liability', 'debit' => 0, 'credit' => $total]]);
+            }
             $this->audit->record($request, 'posted', $receipt);
 
             return $receipt;
