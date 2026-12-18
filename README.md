@@ -2,9 +2,13 @@
 
 The [Next.js workspace](frontend/src/components/resource-workspace.tsx) connects buyers, warehouse staff, and finance teams to a [Laravel API](backend/app/Http/Controllers/Api/).
 
+## Automated checks
+
+The backend suite runs against in-memory SQLite. The frontend job checks ESLint and the production build. See the [workflow](.github/workflows/quality.yml) for the commands.
+
 ## Ten delivered, eight accepted
 
-A warehouse receives ten units. Two fail inspection. Posting all ten would overstate available stock, so the receipt records both quantities and only eight enter inventory.
+A warehouse receives ten units. Two fail inspection. Posting all ten would overstate available stock, so the receipt records both quantities and only eight enter inventory. Those eight count toward the purchase order. The supplier can still deliver two replacements. Posting rechecks the remaining quantity inside the transaction, even if another receipt was drafted earlier.
 
 | Step | What to inspect |
 | --- | --- |
